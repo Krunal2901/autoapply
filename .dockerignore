@@ -1,0 +1,12 @@
+.git
+.gitignore
+*.md
+node_modules
+.env
+.DS_Store
+.vscode
+.idea
+*.log
+docker-compose*.yml
+docker-compose*.yaml
+*.dockerignore

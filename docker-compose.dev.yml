@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      target: builder
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/autoapply?schema=public
+      - REDIS_URL=redis://redis:6379
+    command: npm run dev
+    ports:
+      - "3000:3000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "5173:5173"
+    command: npm run dev
+
+  prisma-studio:
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: npx prisma studio --port 5556
+
+networks:
+  autoapply-network:
+    name: autoapply-network-dev

@@ -1,0 +1,378 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPLIED
+  VIEWED
+  INTERVIEWED
+  REJECTED
+  OFFERED
+  WITHDRAWN
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  STRIPE
+  UPI
+}
+
+model User {
+  id                   String    @id @default(uuid())
+  email                String    @unique
+  passwordHash         String?   @map("password_hash")
+  role                 UserRole  @default(USER)
+  name                 String?
+  phone                String?
+  linkedinUrl          String?   @map("linkedin_url")
+  emailVerified        Boolean   @default(false) @map("email_verified")
+  isActive             Boolean   @default(true) @map("is_active")
+  lastLoginAt          DateTime? @map("last_login_at")
+  
+  // Google OAuth
+  googleId             String?   @unique @map("google_id")
+  googleAccessToken    String?   @map("google_access_token")
+  googleRefreshToken   String?   @map("google_refresh_token")
+  
+  // OTP/2FA
+  otpEnabled           Boolean   @default(false) @map("otp_enabled")
+  otpSecret            String?   @map("otp_secret")
+  otpBackupCodes       String?   @map("otp_backup_codes")
+  
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  profile              Profile?
+  userPlans            UserPlan[]
+  applications         Application[]
+  payments             Payment[]
+  refreshTokens        RefreshToken[]
+  emailVerifications   EmailVerification[]
+  passwordResets       PasswordReset[]
+  otpVerifications     OTPVerification[]
+  auditLogs            AuditLog[]
+
+  @@map("users")
+}
+
+model EmailVerification {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  usedAt   DateTime? @map("used_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("email_verifications")
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("password_resets")
+}
+
+model Profile {
+  id                String   @id @default(uuid())
+  userId            String   @unique @map("user_id")
+  
+  // Contact info from resume parsing
+  parsedName        String?  @map("parsed_name")
+  parsedEmail       String?  @map("parsed_email")
+  parsedPhone       String?  @map("parsed_phone")
+  parsedLinkedin    String?  @map("parsed_linkedin")
+  
+  // Raw parsed data for debugging/re-parsing
+  rawParsedData    Json?    @map("raw_parsed_data")
+  
+  preferences       Json?    // { locations: string[], salaryMin: number, salaryMax: number, jobTypes: string[] }
+  
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumes           Resume[]
+  profileSkills     ProfileSkill[]
+
+  @@map("profiles")
+}
+
+model Resume {
+  id          String   @id @default(uuid())
+  profileId   String   @map("profile_id")
+  fileName    String   @map("file_name")
+  fileUrl     String   @map("file_url")
+  fileSize    Int?     @map("file_size")
+  mimeType    String?  @map("mime_type")
+  
+  // Parsed data snapshot
+  parsedData  Json?    @map("parsed_data")
+  
+  isPrimary   Boolean  @default(false) @map("is_primary")
+  version     Int      @default(1)
+  
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  profile     Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@index([profileId])
+  @@index([profileId, isPrimary])
+  @@map("resumes")
+}
+
+model Skill {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  category    String?  // e.g., "programming", "soft_skills", "tools"
+  
+  profileSkills ProfileSkill[]
+  jobSkills     JobSkill[]
+
+  @@map("skills")
+}
+
+model ProfileSkill {
+  id          String   @id @default(uuid())
+  profileId   String   @map("profile_id")
+  skillId     String   @map("skill_id")
+  proficiency String?   // e.g., "beginner", "intermediate", "expert"
+  yearsExp    Int?     @map("years_exp")
+  
+  profile     Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  skill       Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, skillId])
+  @@index([skillId])
+  @@map("profile_skills")
+}
+
+model Plan {
+  id                  String    @id @default(uuid())
+  name                String
+  stripePriceId       String?   @unique @map("stripe_price_id")
+  applicationsAllowed Int       @map("applications_allowed")
+  price               Decimal   @db.Decimal(10, 2)
+  currency            String    @default("usd")
+  durationDays        Int       @map("duration_days")
+  description         String?
+  features            Json?     // { aiMessages: boolean, prioritySupport: boolean, etc }
+  isActive            Boolean   @default(true) @map("is_active")
+  isDefault           Boolean   @default(false) @map("is_default")
+  sortOrder           Int       @default(0) @map("sort_order")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  userPlans           UserPlan[]
+
+  @@map("plans")
+}
+
+model UserPlan {
+  id                    String    @id @default(uuid())
+  userId                String    @map("user_id")
+  planId                String    @map("plan_id")
+  applicationsRemaining Int       @map("applications_remaining")
+  applicationsUsed      Int       @default(0) @map("applications_used")
+  aiMessagesRemaining   Int?      @map("ai_messages_remaining")
+  startDate             DateTime  @map("start_date")
+  endDate               DateTime  @map("end_date")
+  isActive              Boolean   @default(true) @map("is_active")
+  autoRenew             Boolean   @default(false) @map("auto_renew")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan                 Plan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isActive])
+  @@index([endDate]) // For finding expired plans
+  @@map("user_plans")
+}
+
+model Job {
+  id            String    @id @default(uuid())
+  title         String
+  company       String
+  companyLogo   String?   @map("company_logo")
+  description   String    @db.Text
+  location      String?
+  locationType String?   @map("location_type") // remote, onsite, hybrid
+  salaryMin     Int?      @map("salary_min")
+  salaryMax     Int?      @map("salary_max")
+  salaryCurrency String?  @map("salary_currency")
+  jobType       String?   @map("job_type") // full-time, part-time, contract
+  source        String?
+  sourceUrl     String?   @map("source_url")
+  applyUrl      String?   @map("apply_url")
+  atsSource     String?   @map("ats_source") // greenhouse, lever, workday
+  isActive      Boolean   @default(true) @map("is_active")
+  isFeatured    Boolean   @default(false) @map("is_featured")
+  expiresAt     DateTime? @map("expires_at")
+  rawData       Json?     @map("raw_data")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  applications  Application[]
+  jobSkills     JobSkill[]
+
+  @@index([company])
+  @@index([location])
+  @@index([locationType])
+  @@index([jobType])
+  @@index([isActive, createdAt])
+  @@index([title]) // For full-text search
+  @@map("jobs")
+}
+
+model JobSkill {
+  id        String  @id @default(uuid())
+  jobId     String  @map("job_id")
+  skillId   String  @map("skill_id")
+  isExact   Boolean @default(true) @map("is_exact") // Exact match vs inferred
+
+  job       Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  skill     Skill   @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, skillId])
+  @@index([skillId])
+  @@map("job_skills")
+}
+
+model Application {
+  id            String            @id @default(uuid())
+  userId        String            @map("user_id")
+  jobId         String            @map("job_id")
+  resumeId      String?           @map("resume_id")
+  status        ApplicationStatus @default(PENDING)
+  messageSent   Boolean           @default(false) @map("message_sent")
+  messageContent String?          @map("message_content")
+  atsId         String?           @map("ats_id")
+  atsUrl        String?           @map("ats_url")
+  coverLetter   String?           @map("cover_letter")
+  notes         String?
+  appliedAt     DateTime          @default(now()) @map("applied_at")
+  respondedAt   DateTime?         @map("responded_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job           Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  resume        Resume?           @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, jobId])
+  @@index([userId, status])
+  @@index([jobId, status])
+  @@index([appliedAt])
+  @@map("applications")
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  userId            String        @map("user_id")
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("usd")
+  method            PaymentMethod @default(STRIPE)
+  status            PaymentStatus @default(PENDING)
+  stripePaymentId   String?       @map("stripe_payment_id")
+  stripeSessionId   String?       @map("stripe_session_id")
+  upiTransactionId String?       @map("upi_transaction_id")
+  planId           String?        @map("plan_id")
+  description      String?
+  metadata          Json?
+  createdAt         DateTime      @default(now()) @map("created_at")
+  completedAt       DateTime?     @map("completed_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([stripePaymentId])
+  @@index([status])
+  @@map("payments")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  deviceInfo String? @map("device_info") // Browser/OS info
+  ipAddress String?  @map("ip_address")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt]) // For cleanup queries
+  @@map("refresh_tokens")
+}
+
+model OTPVerification {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  otp         String
+  type        String   @default("login")
+  expiresAt   DateTime @map("expires_at")
+  attempts    Int      @default(0)
+  used        Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt, used])
+  @@map("otp_verifications")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  action      String   // e.g., "user.login", "profile.update", "payment.created"
+  entityType  String?  @map("entity_type") // e.g., "User", "Application"
+  entityId    String?  @map("entity_id")
+  changes     Json?    // { before: {}, after: {} }
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
